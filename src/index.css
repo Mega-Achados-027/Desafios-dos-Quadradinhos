@@ -1,0 +1,169 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+
+  body {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+}
+
+/* Safe area utility classes for mobile/APK standalone display */
+.pt-safe {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.bottom-safe-fab {
+  bottom: max(1.25rem, calc(env(safe-area-inset-bottom) + 1rem));
+}
+
+/* Custom Animations (Compositor-only: transform & opacity) */
+@keyframes float-up-value {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.8);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -14px) scale(1.12);
+  }
+  80% {
+    opacity: 1;
+    transform: translate(-50%, -72px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -104px) scale(0.95);
+  }
+}
+
+@keyframes confetti-fall {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx, 0px), var(--ty, 260px), 0) rotate(var(--rot, 540deg)) scale(0.75);
+  }
+}
+
+@keyframes coin-pop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.35) rotate(0deg);
+  }
+  20% {
+    opacity: 1;
+    transform: translate3d(calc(var(--tx, 0px) * 0.45), calc(var(--ty, -120px) * 0.65), 0) scale(1.15) rotate(120deg);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--tx, 0px), var(--ty, 140px), 0) scale(0.7) rotate(360deg);
+  }
+}
+
+@keyframes modal-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.94) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes sheet-up {
+  0% {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes square-complete-pop {
+  0% {
+    transform: scale(0.88);
+  }
+  50% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes dice-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.15);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+.animate-float-up-value {
+  animation: float-up-value 1.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-confetti-fall {
+  animation: confetti-fall var(--dur, 1.4s) cubic-bezier(0.2, 0.85, 0.3, 1) forwards;
+}
+
+.animate-coin-pop {
+  animation: coin-pop var(--dur, 1.25s) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-modal-pop {
+  animation: modal-pop 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-sheet-up {
+  animation: sheet-up 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-square-pop {
+  animation: square-complete-pop 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-dice-spin {
+  animation: dice-spin 420ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-float-up-value,
+  .animate-confetti-fall,
+  .animate-coin-pop,
+  .animate-modal-pop,
+  .animate-sheet-up,
+  .animate-square-pop,
+  .animate-dice-spin {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

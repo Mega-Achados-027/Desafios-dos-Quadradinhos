@@ -1,0 +1,6 @@
+{
+  "name": "Desafio dos Quadradinhos",
+  "description": "Aplicativo mobile-first de gamificação financeira para juntar dinheiro com desafios personalizados por faixa salarial, sorteio de quadradinhos e funcionamento 100% offline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
