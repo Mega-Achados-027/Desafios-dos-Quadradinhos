@@ -37,6 +37,7 @@ interface SalaryPickerViewProps {
   onDeleteCustomChallenge: (challengeId: string) => void;
   onOpenCreateCustom: () => void;
   onClose?: () => void;
+  syncBar?: React.ReactNode;
 }
 
 export const SalaryPickerView: React.FC<SalaryPickerViewProps> = ({
@@ -54,6 +55,7 @@ export const SalaryPickerView: React.FC<SalaryPickerViewProps> = ({
   onDeleteCustomChallenge,
   onOpenCreateCustom,
   onClose,
+  syncBar,
 }) => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -150,6 +152,8 @@ export const SalaryPickerView: React.FC<SalaryPickerViewProps> = ({
             {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
           </button>
         </header>
+
+        {syncBar}
 
         {/* Intro message */}
         <section className="mt-2 rounded-3xl bg-white dark:bg-[#1E293B] border border-slate-200/80 dark:border-[#334155] p-5 shadow-xs">

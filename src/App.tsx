@@ -14,7 +14,9 @@ import {
   Sun,
   Trophy,
 } from 'lucide-react';
+import { onAuthStateChanged, User } from 'firebase/auth';
 import { CelebrationBurst, CelebrationOverlay } from './components/CelebrationOverlay';
+import { CloudSyncBar, SyncStatus } from './components/CloudSyncBar';
 import {
   CreateCustomChallengeModal,
   DepositModal,
@@ -25,9 +27,25 @@ import {
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SalaryPickerView } from './components/SalaryPickerView';
 import { SquaresGrid } from './components/SquaresGrid';
+import { SignOutModal, SyncConflictModal } from './components/SyncModals';
 import { PRESET_CHALLENGES } from './data/challenges';
 import { useLocalStorageState } from './hooks/useLocalStorageState';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { useTheme } from './hooks/useTheme';
+import {
+  buildProgressFingerprint,
+  fetchCloudUserState,
+  hasMeaningfulProgress,
+  sanitizeSyncPayload,
+  saveCloudUserState,
+  UserSyncPayload,
+} from './lib/cloudSync';
+import {
+  auth,
+  isFirebaseConfigured,
+  signInWithGoogleSmart,
+  signOutFromGoogle,
+} from './lib/firebase';
 import {
   Challenge,
   ChallengeProgress,
@@ -56,7 +74,8 @@ const DEFAULT_REMINDER: ReminderConfig = {
 };
 
 export default function App() {
-  const { theme, toggleTheme } = useTheme();
+  const { theme, setTheme, toggleTheme } = useTheme();
+  const isOnline = useOnlineStatus();
 
   // Persistent offline states
   const [selectedBracket, setSelectedBracket] = useLocalStorageState<SalaryBracketId>(
@@ -87,6 +106,19 @@ export default function App() {
     {}
   );
 
+  // Firebase Auth & Cloud Sync states
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(false);
+  const [authMessage, setAuthMessage] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('idle');
+  const [syncReady, setSyncReady] = useState<boolean>(false);
+  const [pendingCloudConflict, setPendingCloudConflict] = useState<UserSyncPayload | null>(null);
+  const [conflictBusy, setConflictBusy] = useState<boolean>(false);
+  const [showSignOutModal, setShowSignOutModal] = useState<boolean>(false);
+
+  const cloudDocExistsRef = useRef<boolean>(false);
+  const lastSyncedJsonRef = useRef<string>('');
+
   // UI view & modal states
   const [showPicker, setShowPicker] = useState<boolean>(() => activeChallengeId === null);
   const [isPaceSelectorOpen, setIsPaceSelectorOpen] = useState<boolean>(false);
@@ -109,6 +141,190 @@ export default function App() {
 
   const rouletteTimersRef = useRef<number[]>([]);
   const celebrationTimerRef = useRef<number | null>(null);
+
+  // Snapshot of current local state for cloud sync
+  const currentLocalPayload: UserSyncPayload = useMemo(
+    () =>
+      sanitizeSyncPayload({
+        faixaSalarial: selectedBracket,
+        salarioExato: exactSalary,
+        desafioAtivoId: activeChallengeId,
+        progressoDesafios: progressMap,
+        desafiosPersonalizados: customChallenges,
+        ritmoPorDesafio: paceMap,
+        preferenciasLembrete: reminder,
+        tema: theme,
+      }),
+    [
+      selectedBracket,
+      exactSalary,
+      activeChallengeId,
+      progressMap,
+      customChallenges,
+      paceMap,
+      reminder,
+      theme,
+    ]
+  );
+
+  const serializedLocalPayload = useMemo(
+    () => JSON.stringify(currentLocalPayload),
+    [currentLocalPayload]
+  );
+
+  const latestLocalPayloadRef = useRef<UserSyncPayload>(currentLocalPayload);
+  latestLocalPayloadRef.current = currentLocalPayload;
+
+  const applyCloudStateToLocal = useCallback(
+    (cloud: UserSyncPayload) => {
+      setSelectedBracket(cloud.faixaSalarial);
+      setExactSalary(cloud.salarioExato);
+      setActiveChallengeId(cloud.desafioAtivoId);
+      setProgressMap(cloud.progressoDesafios);
+      setCustomChallenges(cloud.desafiosPersonalizados);
+      setPaceMap(cloud.ritmoPorDesafio);
+      setReminder(cloud.preferenciasLembrete);
+      setTheme(cloud.tema);
+      if (cloud.desafioAtivoId) {
+        setShowPicker(false);
+      }
+    },
+    [
+      setSelectedBracket,
+      setExactSalary,
+      setActiveChallengeId,
+      setProgressMap,
+      setCustomChallenges,
+      setPaceMap,
+      setReminder,
+      setTheme,
+    ]
+  );
+
+  // Subscribe to Firebase Auth & reconcile local vs cloud state on login
+  useEffect(() => {
+    if (!auth || !isFirebaseConfigured) return;
+
+    let cancelled = false;
+    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      if (cancelled) return;
+
+      if (!nextUser) {
+        setUser(null);
+        setSyncReady(false);
+        setSyncStatus('idle');
+        setPendingCloudConflict(null);
+        cloudDocExistsRef.current = false;
+        lastSyncedJsonRef.current = '';
+        return;
+      }
+
+      setUser(nextUser);
+      setAuthMessage(null);
+      setSyncReady(false);
+      setSyncStatus(navigator.onLine ? 'syncing' : 'offline');
+
+      const localSnapshot = latestLocalPayloadRef.current;
+
+      try {
+        const cloudDoc = await fetchCloudUserState(nextUser.uid);
+        if (cancelled) return;
+
+        if (!cloudDoc) {
+          cloudDocExistsRef.current = false;
+          if (hasMeaningfulProgress(localSnapshot) || localSnapshot.desafioAtivoId !== null) {
+            await saveCloudUserState(nextUser.uid, localSnapshot, false);
+            if (cancelled) return;
+            cloudDocExistsRef.current = true;
+            lastSyncedJsonRef.current = JSON.stringify(sanitizeSyncPayload(localSnapshot));
+          } else {
+            lastSyncedJsonRef.current = JSON.stringify(sanitizeSyncPayload(localSnapshot));
+          }
+          setSyncStatus('synced');
+          setSyncReady(true);
+          return;
+        }
+
+        cloudDocExistsRef.current = true;
+        const cloudClean = sanitizeSyncPayload(cloudDoc);
+        const localHasProgress = hasMeaningfulProgress(localSnapshot);
+        const cloudHasProgress = hasMeaningfulProgress(cloudClean);
+
+        if (!localHasProgress && (cloudHasProgress || cloudClean.desafioAtivoId !== null)) {
+          applyCloudStateToLocal(cloudClean);
+          lastSyncedJsonRef.current = JSON.stringify(cloudClean);
+          setSyncStatus('synced');
+          setSyncReady(true);
+          return;
+        }
+
+        if (
+          localHasProgress &&
+          cloudHasProgress &&
+          buildProgressFingerprint(localSnapshot) !== buildProgressFingerprint(cloudClean)
+        ) {
+          setPendingCloudConflict(cloudClean);
+          setSyncStatus('synced');
+          return;
+        }
+
+        // Identical progress or cloud has no progress while local does
+        if (localHasProgress && !cloudHasProgress) {
+          await saveCloudUserState(nextUser.uid, localSnapshot, true);
+          if (cancelled) return;
+          lastSyncedJsonRef.current = JSON.stringify(sanitizeSyncPayload(localSnapshot));
+        } else {
+          lastSyncedJsonRef.current = JSON.stringify(sanitizeSyncPayload(localSnapshot));
+        }
+        setSyncStatus('synced');
+        setSyncReady(true);
+      } catch {
+        if (cancelled) return;
+        setSyncStatus('offline');
+        setSyncReady(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [applyCloudStateToLocal]);
+
+  // Debounced offline-first auto-sync to Firestore (650ms)
+  useEffect(() => {
+    if (!user || !syncReady || pendingCloudConflict) return;
+
+    if (serializedLocalPayload === lastSyncedJsonRef.current) {
+      if (isOnline) {
+        setSyncStatus((prev) => (prev === 'offline' ? 'synced' : prev));
+      }
+      return;
+    }
+
+    if (!isOnline) {
+      setSyncStatus('offline');
+      return;
+    }
+
+    setSyncStatus('syncing');
+    const timer = window.setTimeout(async () => {
+      try {
+        await saveCloudUserState(
+          user.uid,
+          latestLocalPayloadRef.current,
+          cloudDocExistsRef.current
+        );
+        cloudDocExistsRef.current = true;
+        lastSyncedJsonRef.current = serializedLocalPayload;
+        setSyncStatus('synced');
+      } catch {
+        setSyncStatus('offline');
+      }
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [user, syncReady, pendingCloudConflict, isOnline, serializedLocalPayload]);
 
   // Cleanup timers on unmount
   useEffect(() => {
@@ -228,6 +444,65 @@ export default function App() {
     }
     setCalendarFeedback(true);
     window.setTimeout(() => setCalendarFeedback(false), 4000);
+  };
+
+  const handleSignIn = async () => {
+    if (!isFirebaseConfigured) {
+      setAuthMessage('Configure as chaves do Firebase para ativar o login.');
+      return;
+    }
+    setAuthLoading(true);
+    setAuthMessage(null);
+    const result = await signInWithGoogleSmart();
+    setAuthLoading(false);
+    if (result.message) {
+      setAuthMessage(result.message);
+    }
+  };
+
+  const handleResolveConflictUseCloud = () => {
+    if (!pendingCloudConflict) return;
+    applyCloudStateToLocal(pendingCloudConflict);
+    lastSyncedJsonRef.current = JSON.stringify(sanitizeSyncPayload(pendingCloudConflict));
+    setPendingCloudConflict(null);
+    setSyncStatus('synced');
+    setSyncReady(true);
+  };
+
+  const handleResolveConflictUseLocal = async () => {
+    if (!user) return;
+    setConflictBusy(true);
+    try {
+      const localSnap = latestLocalPayloadRef.current;
+      await saveCloudUserState(user.uid, localSnap, cloudDocExistsRef.current);
+      cloudDocExistsRef.current = true;
+      lastSyncedJsonRef.current = JSON.stringify(sanitizeSyncPayload(localSnap));
+      setSyncStatus('synced');
+    } catch {
+      setSyncStatus('offline');
+    } finally {
+      setConflictBusy(false);
+      setPendingCloudConflict(null);
+      setSyncReady(true);
+    }
+  };
+
+  const handleSignOutKeepLocal = async () => {
+    setShowSignOutModal(false);
+    await signOutFromGoogle();
+  };
+
+  const handleSignOutClearLocal = async () => {
+    setShowSignOutModal(false);
+    await signOutFromGoogle();
+    setSelectedBracket('faixa-1');
+    setExactSalary('');
+    setActiveChallengeId(null);
+    setCustomChallenges([]);
+    setProgressMap({});
+    setPaceMap({});
+    setReminder(DEFAULT_REMINDER);
+    setShowPicker(true);
   };
 
   const clearRouletteTimers = useCallback(() => {
@@ -397,6 +672,18 @@ export default function App() {
     });
   };
 
+  const syncBarElement = (
+    <CloudSyncBar
+      user={user}
+      authLoading={authLoading}
+      syncStatus={syncStatus}
+      authMessage={authMessage}
+      onSignIn={handleSignIn}
+      onRequestSignOut={() => setShowSignOutModal(true)}
+      onDismissMessage={() => setAuthMessage(null)}
+    />
+  );
+
   if (isShowingPicker) {
     return (
       <>
@@ -415,12 +702,29 @@ export default function App() {
           onDeleteCustomChallenge={handleDeleteCustomChallenge}
           onOpenCreateCustom={() => setShowCustomModal(true)}
           onClose={activeChallenge ? () => setShowPicker(false) : undefined}
+          syncBar={syncBarElement}
         />
 
         <CreateCustomChallengeModal
           isOpen={showCustomModal}
           onClose={() => setShowCustomModal(false)}
           onCreate={handleCreateCustomChallenge}
+        />
+
+        <SyncConflictModal
+          isOpen={pendingCloudConflict !== null}
+          localState={currentLocalPayload}
+          cloudState={pendingCloudConflict}
+          isBusy={conflictBusy}
+          onUseLocal={handleResolveConflictUseLocal}
+          onUseCloud={handleResolveConflictUseCloud}
+        />
+
+        <SignOutModal
+          isOpen={showSignOutModal}
+          onCancel={() => setShowSignOutModal(false)}
+          onSignOutKeepLocal={handleSignOutKeepLocal}
+          onSignOutClearLocal={handleSignOutClearLocal}
         />
 
         <OfflineIndicator />
@@ -461,6 +765,9 @@ export default function App() {
               {theme === 'dark' ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
             </button>
           </div>
+
+          {/* Discreet Google Login & Cloud Sync status bar */}
+          {syncBarElement}
 
           {/* Sub-header row: Progress counter + Switch Challenge + Reset */}
           <div className="mt-3 flex items-center justify-between gap-2">
@@ -739,7 +1046,7 @@ export default function App() {
         {/* ================================================================
          * REMINDER FOOTER CARD
          * ============================================================== */}
-        <section className="mt-4 rounded-3xl bg-white dark:bg-[#1E293B] border border-slate-200/80 dark:border-[#334155] p-4 shadow-xs transition-colors">
+        <section className="mt-4 w-full overflow-hidden box-border rounded-3xl bg-white dark:bg-[#1E293B] border border-slate-200/80 dark:border-[#334155] p-4 shadow-xs transition-colors">
           <div className="flex items-start gap-3">
             <div
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl ${
@@ -768,26 +1075,26 @@ export default function App() {
             </div>
           </div>
 
-          <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <div className="flex flex-col gap-2.5 w-full mt-4 min-w-0">
             <button
               type="button"
               onClick={() => setShowReminderModal(true)}
-              className={`w-full h-11 rounded-2xl text-xs sm:text-sm font-bold transition-all active:scale-[0.98] ${
+              className={`flex w-full min-w-0 box-border items-center justify-center gap-2 px-4 py-3 text-sm font-semibold rounded-2xl whitespace-normal text-center leading-snug transition-all active:scale-[0.98] ${
                 reminder.enabled
-                  ? 'border border-slate-200 dark:border-[#334155] bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  ? 'border border-slate-200 dark:border-[#334155] bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700'
                   : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white'
               }`}
             >
-              {reminder.enabled ? 'Alterar dia / horário' : 'Ativar lembrete'}
+              {reminder.enabled ? 'Lembrete ativo · Alterar horário' : 'Ativar lembrete'}
             </button>
 
             <button
               type="button"
               onClick={() => handleExportCalendarAlert(reminder)}
-              className="inline-flex w-full h-11 items-center justify-center gap-1.5 rounded-2xl border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-500/15 px-3 text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 active:scale-[0.98] transition-all whitespace-nowrap"
+              className="flex w-full min-w-0 box-border items-center justify-center gap-2 px-4 py-3 text-sm font-semibold rounded-2xl border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 whitespace-normal text-center leading-snug transition-all active:scale-[0.98]"
             >
               <CalendarPlus className="h-4 w-4 shrink-0" />
-              <span>Adicionar alerta ao Calendário</span>
+              <span>Adicionar ao Calendário</span>
             </button>
           </div>
 
@@ -871,6 +1178,22 @@ export default function App() {
         isOpen={showCustomModal}
         onClose={() => setShowCustomModal(false)}
         onCreate={handleCreateCustomChallenge}
+      />
+
+      <SyncConflictModal
+        isOpen={pendingCloudConflict !== null}
+        localState={currentLocalPayload}
+        cloudState={pendingCloudConflict}
+        isBusy={conflictBusy}
+        onUseLocal={handleResolveConflictUseLocal}
+        onUseCloud={handleResolveConflictUseCloud}
+      />
+
+      <SignOutModal
+        isOpen={showSignOutModal}
+        onCancel={() => setShowSignOutModal(false)}
+        onSignOutKeepLocal={handleSignOutKeepLocal}
+        onSignOutClearLocal={handleSignOutClearLocal}
       />
 
       <CelebrationOverlay burst={celebration} />

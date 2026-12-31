@@ -1,0 +1,137 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.uid == userId;
+    }
+
+    function isValidReminder(rem) {
+      return rem is map
+        && rem.keys().hasAll(['enabled', 'dayOfWeek', 'time'])
+        && rem.keys().hasOnly(['enabled', 'dayOfWeek', 'time'])
+        && rem.enabled is bool
+        && rem.dayOfWeek is int
+        && rem.dayOfWeek >= 0
+        && rem.dayOfWeek <= 6
+        && rem.time is string
+        && rem.time.size() >= 4
+        && rem.time.size() <= 10;
+    }
+
+    function isValidUserSyncState(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'faixaSalarial',
+          'salarioExato',
+          'desafioAtivoId',
+          'progressoDesafios',
+          'desafiosPersonalizados',
+          'ritmoPorDesafio',
+          'preferenciasLembrete',
+          'tema',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'faixaSalarial',
+          'salarioExato',
+          'desafioAtivoId',
+          'progressoDesafios',
+          'desafiosPersonalizados',
+          'ritmoPorDesafio',
+          'preferenciasLembrete',
+          'tema',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.faixaSalarial is string
+        && data.faixaSalarial.size() <= 16
+        && data.faixaSalarial in ['faixa-1', 'faixa-2', 'faixa-3', 'faixa-4']
+        && data.salarioExato is string
+        && data.salarioExato.size() <= 20
+        && (
+          data.desafioAtivoId == null
+          || (
+            data.desafioAtivoId is string
+            && data.desafioAtivoId.size() >= 1
+            && data.desafioAtivoId.size() <= 80
+            && data.desafioAtivoId.matches('^[a-zA-Z0-9_\\-]+$')
+          )
+        )
+        && data.progressoDesafios is map
+        && data.progressoDesafios.size() <= 50
+        && data.desafiosPersonalizados is list
+        && data.desafiosPersonalizados.size() <= 25
+        && (data.desafiosPersonalizados.size() == 0 || data.desafiosPersonalizados[0] is map)
+        && data.ritmoPorDesafio is map
+        && data.ritmoPorDesafio.size() <= 50
+        && isValidReminder(data.preferenciasLembrete)
+        && data.tema is string
+        && data.tema.size() <= 10
+        && data.tema in ['light', 'dark']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserSyncState(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserSyncState(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'faixaSalarial',
+          'salarioExato',
+          'desafioAtivoId',
+          'progressoDesafios',
+          'desafiosPersonalizados',
+          'ritmoPorDesafio',
+          'preferenciasLembrete',
+          'tema',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+    }
+  }
+}

@@ -1,0 +1,86 @@
+{
+  "entities": {
+    "UserSyncState": {
+      "title": "UserSyncState",
+      "description": "Private offline-first synchronized financial challenge state for a single authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner; immutable after creation."
+        },
+        "faixaSalarial": {
+          "type": "string",
+          "enum": ["faixa-1", "faixa-2", "faixa-3", "faixa-4"],
+          "description": "Selected monthly salary bracket."
+        },
+        "salarioExato": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Optional exact salary digits entered by the user."
+        },
+        "desafioAtivoId": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID of the currently active challenge, or null if none selected."
+        },
+        "progressoDesafios": {
+          "type": "object",
+          "description": "Map of challengeId to { completed: Record<string, ISOString> } representing checked squares."
+        },
+        "desafiosPersonalizados": {
+          "type": "array",
+          "description": "Bounded list (max 25) of custom challenges created by the user."
+        },
+        "ritmoPorDesafio": {
+          "type": "object",
+          "description": "Map of challengeId to chosen DepositPaceId."
+        },
+        "preferenciasLembrete": {
+          "type": "object",
+          "description": "Weekly reminder schedule ({ enabled, dayOfWeek, time })."
+        },
+        "tema": {
+          "type": "string",
+          "enum": ["light", "dark"],
+          "description": "Preferred UI color theme."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when user sync document was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest sync update."
+        }
+      },
+      "required": [
+        "uid",
+        "faixaSalarial",
+        "salarioExato",
+        "desafioAtivoId",
+        "progressoDesafios",
+        "desafiosPersonalizados",
+        "ritmoPorDesafio",
+        "preferenciasLembrete",
+        "tema",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserSyncState"
+      },
+      "description": "Stores each authenticated user's private financial challenge state and preferences."
+    }
+  }
+}
