@@ -1,10 +1,9 @@
-const CACHE_NAME = 'desafio-quadradinhos-v1';
+const CACHE_NAME = 'desafio-quadradinhos-v3';
 
 const APP_SHELL_ASSETS = [
   '/',
   '/index.html',
   '/manifest.json',
-  '/icon.svg',
   '/apple-touch-icon.png',
   '/pwa-192x192.png',
   '/pwa-512x512.png',
