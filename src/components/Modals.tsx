@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Bell, BellOff, Dices, PiggyBank, RotateCcw, Undo2, X } from 'lucide-react';
+import { Bell, BellOff, CalendarPlus, Dices, PiggyBank, RotateCcw, Undo2, X } from 'lucide-react';
 import { buildCustomSquareValues } from '../data/challenges';
 import { Challenge, CustomDistribution, ReminderConfig } from '../types';
 import { DAYS_OF_WEEK, formatBRL, formatReminderSummary } from '../utils/format';
@@ -232,6 +232,7 @@ interface ReminderModalProps {
   config: ReminderConfig;
   onClose: () => void;
   onSave: (next: ReminderConfig) => void;
+  onAddToCalendar: (next: ReminderConfig) => void;
 }
 
 export const ReminderModal: React.FC<ReminderModalProps> = ({
@@ -239,6 +240,7 @@ export const ReminderModal: React.FC<ReminderModalProps> = ({
   config,
   onClose,
   onSave,
+  onAddToCalendar,
 }) => {
   const [enabled, setEnabled] = useState(config.enabled);
   const [dayOfWeek, setDayOfWeek] = useState(config.dayOfWeek);
@@ -395,7 +397,21 @@ export const ReminderModal: React.FC<ReminderModalProps> = ({
           <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">{notifNote}</p>
         )}
 
-        <div className="mt-5 grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          onClick={() => {
+            const nextConfig: ReminderConfig = { enabled: true, dayOfWeek, time };
+            onSave(nextConfig);
+            onAddToCalendar(nextConfig);
+            onClose();
+          }}
+          className="mt-4 flex w-full h-11 items-center justify-center gap-2 rounded-2xl border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-500/15 text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 active:scale-[0.98] transition-all"
+        >
+          <CalendarPlus className="h-4 w-4 shrink-0" />
+          <span>Adicionar alerta ao Calendário (.ics)</span>
+        </button>
+
+        <div className="mt-3 grid grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={onClose}

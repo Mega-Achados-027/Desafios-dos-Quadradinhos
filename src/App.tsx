@@ -4,6 +4,7 @@ import {
   Bell,
   BellRing,
   CalendarClock,
+  CalendarPlus,
   CheckCircle2,
   ChevronDown,
   Moon,
@@ -46,6 +47,7 @@ import {
   getDefaultPaceForChallenge,
   getPaceOption,
 } from './utils/pace';
+import { downloadReminderICS } from './utils/calendar';
 
 const DEFAULT_REMINDER: ReminderConfig = {
   enabled: false,
@@ -97,6 +99,7 @@ export default function App() {
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
   const [showReminderModal, setShowReminderModal] = useState<boolean>(false);
   const [showCustomModal, setShowCustomModal] = useState<boolean>(false);
+  const [calendarFeedback, setCalendarFeedback] = useState<boolean>(false);
 
   // Roulette & celebration states
   const [isSpinning, setIsSpinning] = useState<boolean>(false);
@@ -211,6 +214,20 @@ export default function App() {
       ...prev,
       [activeChallenge.id]: paceId,
     }));
+  };
+
+  const handleExportCalendarAlert = (configToUse: ReminderConfig = reminder) => {
+    if (!activeChallenge) return;
+    downloadReminderICS({
+      challengeName: activeChallenge.name,
+      reminder: configToUse,
+      paceId: activePaceId,
+    });
+    if (!configToUse.enabled) {
+      setReminder({ ...configToUse, enabled: true });
+    }
+    setCalendarFeedback(true);
+    window.setTimeout(() => setCalendarFeedback(false), 4000);
   };
 
   const clearRouletteTimers = useCallback(() => {
@@ -751,17 +768,40 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowReminderModal(true)}
-            className={`mt-3.5 w-full h-11 rounded-2xl text-xs sm:text-sm font-bold transition-all active:scale-[0.98] ${
-              reminder.enabled
-                ? 'border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25'
-                : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white'
-            }`}
-          >
-            {reminder.enabled ? 'Alterar dia / horário do lembrete' : 'Ativar lembrete'}
-          </button>
+          <div className="mt-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setShowReminderModal(true)}
+              className={`w-full h-11 rounded-2xl text-xs sm:text-sm font-bold transition-all active:scale-[0.98] ${
+                reminder.enabled
+                  ? 'border border-slate-200 dark:border-[#334155] bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700'
+                  : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:bg-slate-800 dark:hover:bg-white'
+              }`}
+            >
+              {reminder.enabled ? 'Alterar dia / horário' : 'Ativar lembrete'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleExportCalendarAlert(reminder)}
+              className="inline-flex w-full h-11 items-center justify-center gap-1.5 rounded-2xl border border-emerald-200 dark:border-emerald-500/35 bg-emerald-50 dark:bg-emerald-500/15 px-3 text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 active:scale-[0.98] transition-all whitespace-nowrap"
+            >
+              <CalendarPlus className="h-4 w-4 shrink-0" />
+              <span>Adicionar alerta ao Calendário</span>
+            </button>
+          </div>
+
+          {calendarFeedback && (
+            <p
+              role="status"
+              className="mt-2.5 flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                Arquivo .ics gerado! Abra para salvar o alerta recorrente no Calendário do celular.
+              </span>
+            </p>
+          )}
         </section>
 
         {/* ================================================================
@@ -824,6 +864,7 @@ export default function App() {
         config={reminder}
         onClose={() => setShowReminderModal(false)}
         onSave={setReminder}
+        onAddToCalendar={(nextConfig) => handleExportCalendarAlert(nextConfig)}
       />
 
       <CreateCustomChallengeModal
